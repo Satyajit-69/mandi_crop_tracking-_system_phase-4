@@ -3,14 +3,19 @@
 #include <iostream>
 #include <fstream>
 #include <cstring>
+#include <limits>
 
 using namespace std;
-
 
 const char FILE_NAME[] = "crops.dat";
 const int MAX_CROPS = 100;
 
-
+// Discard the rest of the current input lines
+void clearInput()
+{
+    cin.clear();
+    cin.ignore(numeric_limits<streamsize>::max(), '\n');
+}
 
 // Convert Crop object into binary record
 CropRecord toRecord(const Crop &c)
@@ -57,7 +62,7 @@ void loadRecords(Crop arr[], int &n)
     }
 
     CropRecord r;
-    int maxID = Crop::nextID;
+    int maxID = 0;   // start from 0, not from Crop::nextID
 
     while (n < MAX_CROPS &&
            file.read(reinterpret_cast<char*>(&r), sizeof(r)))
@@ -68,7 +73,8 @@ void loadRecords(Crop arr[], int &n)
             maxID = r.id;
     }
 
-    Crop::nextID = maxID;
+    // nextID = the next ID to hand out
+    Crop::nextID = maxID + 1;
 
     file.close();
 
@@ -106,23 +112,35 @@ void createCrop(Crop arr[], int &n)
     double price;
     int d, m, y;
 
+    clearInput();   // remove leftover newline from the menu choice
+
     cout << "Enter crop name: ";
-    cin >> name;
+    getline(cin, name);
 
     cout << "Enter mandi: ";
-    cin >> mandi;
+    getline(cin, mandi);
 
     cout << "Enter price: ";
-    cin >> price;
+    if (!(cin >> price))
+    {
+        clearInput();
+        cout << "Invalid price.\n";
+        return;
+    }
 
     cout << "Enter date (dd/mm/yyyy): ";
-    char slash;
-    cin >> d >> slash >> m >> slash >> y;
+    char s1, s2;
+    if (!(cin >> d >> s1 >> m >> s2 >> y) || s1 != '/' || s2 != '/')
+    {
+        clearInput();
+        cout << "Invalid date.\n";
+        return;
+    }
 
     // Parameterized constructor
     Crop temp(name, mandi, price, Date(d, m, y));
 
-    // Copy constructor
+    // Copy into array
     arr[n] = temp;
 
     saveRecord(arr[n]);
@@ -138,7 +156,12 @@ void searchCrop(Crop arr[], int n)
     int id;
 
     cout << "Enter Crop ID: ";
-    cin >> id;
+    if (!(cin >> id))
+    {
+        clearInput();
+        cout << "Invalid ID.\n";
+        return;
+    }
 
     Crop* ptr = searchByID(arr, n, id);
 
@@ -151,7 +174,7 @@ void searchCrop(Crop arr[], int n)
 // Read a particular record using seekg()
 void readFromFile(int id)
 {
-    fstream file(FILE_NAME, ios::in | ios::binary);
+    ifstream file(FILE_NAME, ios::binary);
 
     if (!file)
     {
@@ -162,8 +185,18 @@ void readFromFile(int id)
     CropRecord r;
     bool found = false;
 
-    while (file.read(reinterpret_cast<char*>(&r), sizeof(r)))
+    // Jump record by record using seekg
+    file.seekg(0, ios::end);
+    streampos fileSize = file.tellg();
+    int total = static_cast<int>(fileSize / sizeof(CropRecord));
+
+    for (int i = 0; i < total; i++)
     {
+        file.seekg(static_cast<streamoff>(i) * sizeof(CropRecord), ios::beg);
+
+        if (!file.read(reinterpret_cast<char*>(&r), sizeof(r)))
+            break;
+
         if (r.id == id)
         {
             cout << "\nRecord found:\n";
@@ -188,7 +221,12 @@ void updateCrop(Crop arr[], int n)
     int id;
 
     cout << "Enter Crop ID to update: ";
-    cin >> id;
+    if (!(cin >> id))
+    {
+        clearInput();
+        cout << "Invalid ID.\n";
+        return;
+    }
 
     fstream file(FILE_NAME, ios::in | ios::out | ios::binary);
 
@@ -220,25 +258,33 @@ void updateCrop(Crop arr[], int n)
             string name, mandi;
             double price;
 
+            clearInput();   // remove leftover newline after reading id
+
             cout << "\nEnter new crop name: ";
-            cin >> name;
+            getline(cin, name);
 
             cout << "Enter new mandi: ";
-            cin >> mandi;
+            getline(cin, mandi);
 
             cout << "Enter new price: ";
-            cin >> price;
+            if (!(cin >> price))
+            {
+                clearInput();
+                cout << "Invalid price. Update cancelled.\n";
+                file.close();
+                return;
+            }
 
-            // Preserve ID and date
+            // Preserve ID and date; clear old bytes first
+            memset(r.name, 0, sizeof(r.name));
+            memset(r.mandi, 0, sizeof(r.mandi));
+
             strncpy(r.name, name.c_str(), sizeof(r.name) - 1);
-            r.name[sizeof(r.name) - 1] = '\0';
-
             strncpy(r.mandi, mandi.c_str(), sizeof(r.mandi) - 1);
-            r.mandi[sizeof(r.mandi) - 1] = '\0';
 
             r.price = price;
 
-            // Move output pointer to the same record
+            // Move output pointer back to the same record
             file.clear();
             file.seekp(position);
 
@@ -271,7 +317,7 @@ int main()
 {
     Crop arr[MAX_CROPS];
     int n = 0;
-    int choice;
+    int choice = -1;
 
     // Load previous records
     loadRecords(arr, n);
@@ -289,7 +335,14 @@ int main()
         cout << "0. Exit\n";
 
         cout << "Enter choice: ";
-        cin >> choice;
+
+        if (!(cin >> choice))
+        {
+            clearInput();
+            choice = -1;
+            cout << "Invalid choice.\n";
+            continue;
+        }
 
         switch (choice)
         {
@@ -313,7 +366,12 @@ int main()
             {
                 int id;
                 cout << "Enter Crop ID: ";
-                cin >> id;
+                if (!(cin >> id))
+                {
+                    clearInput();
+                    cout << "Invalid ID.\n";
+                    break;
+                }
                 readFromFile(id);
                 break;
             }

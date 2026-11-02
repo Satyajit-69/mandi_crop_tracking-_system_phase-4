@@ -35,7 +35,7 @@ Crop::Crop(const Crop &obj)
 // Destructor
 Crop::~Crop()
 {
-    // No dynamic memory allocated manually.
+
 }
 
 void Crop::setData(string n, string m, double p, Date d)
