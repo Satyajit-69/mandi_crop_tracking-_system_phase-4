@@ -1,15 +1,17 @@
 #include "Crop.h"
 #include "CropTypes.h"
 #include "CropRecord.h"
+#include "cropExceptions.h"
 #include <iostream>
 #include <fstream>
+#include <vector>
+#include <algorithm>
 #include <cstring>
 #include <limits>
 
 using namespace std;
 
 const char FILE_NAME[] = "crops.dat";
-const int MAX_CROPS = 100;
 
 void clearInput()
 {
@@ -17,7 +19,7 @@ void clearInput()
     cin.ignore(numeric_limits<streamsize>::max(), '\n');
 }
 
-// Factory: allocates the right derived object with new, returns base pointer
+// Factory: allocates the right derived object with new
 Crop* makeCrop(char type, const string &n, const string &m,
                double p, Date d, double extra)
 {
@@ -26,14 +28,13 @@ Crop* makeCrop(char type, const string &n, const string &m,
         case 'G': return new Grain(n, m, p, d, extra);
         case 'V': return new Vegetable(n, m, p, d, extra);
         case 'F': return new Fruit(n, m, p, d, extra);
+        default:  throw InvalidInputException("Unknown crop type code.");
     }
-    return nullptr;
 }
 
 CropRecord toRecord(const Crop &c)
 {
     CropRecord r{};
-
     r.id = c.getID();
     r.type = c.typeCode();
 
@@ -51,7 +52,6 @@ CropRecord toRecord(const Crop &c)
     return r;
 }
 
-// Caller owns the returned object and must delete it
 Crop* fromRecord(const CropRecord &r)
 {
     Crop* c = makeCrop(r.type, r.name, r.mandi, r.price,
@@ -61,92 +61,122 @@ Crop* fromRecord(const CropRecord &r)
     return c;
 }
 
-void loadRecords(Crop* arr[], int &n)
+void loadRecords(vector<Crop*> &crops)
 {
-    ifstream file(FILE_NAME, ios::binary);
-
-    if (!file)
+    try
     {
-        cout << "No existing file. Starting fresh.\n";
-        return;
+        ifstream file(FILE_NAME, ios::binary);
+        if (!file)
+        {
+            cout << "No existing data file found. Starting fresh.\n";
+            return;
+        }
+
+        CropRecord r;
+        int maxID = Crop::nextID;
+
+        while (file.read(reinterpret_cast<char*>(&r), sizeof(r)))
+        {
+            // Check for duplicate IDs in file using std::find_if
+            auto dup = find_if(crops.begin(), crops.end(),
+                               [&r](const Crop* c) { return c->getID() == r.id; });
+            if (dup != crops.end())
+            {
+                throw DuplicateIDException(r.id);
+            }
+
+            Crop* c = fromRecord(r);
+            crops.push_back(c);
+
+            if (r.id > maxID)
+                maxID = r.id;
+        }
+
+        if (file.bad())
+        {
+            throw FileIOException("Read error occurred while loading crops.dat.");
+        }
+
+        Crop::nextID = maxID;
+        file.close();
+        cout << crops.size() << " records loaded successfully.\n";
     }
-
-    CropRecord r;
-    int base = Crop::nextID;   // constructors bump nextID while loading
-    int maxID = base;
-
-    while (n < MAX_CROPS &&
-           file.read(reinterpret_cast<char*>(&r), sizeof(r)))
+    catch (const exception &e)
     {
-        Crop* c = fromRecord(r);
-        if (!c)
-            continue;
-
-        arr[n++] = c;
-
-        if (r.id > maxID)
-            maxID = r.id;
+        cerr << "[Load Error] " << e.what() << "\n";
+        throw; // Re-throw to caller
     }
-
-    // constructor uses ++nextID, so nextID holds the last ID handed out
-    Crop::nextID = maxID;
-
-    file.close();
-
-    cout << n << " records loaded successfully.\n";
 }
 
 void saveRecord(const Crop &c)
 {
-    ofstream file(FILE_NAME, ios::binary | ios::app);
-
-    if (!file)
+    try
     {
-        cout << "File opening failed.\n";
-        return;
-    }
+        ofstream file(FILE_NAME, ios::binary | ios::app);
+        if (!file)
+        {
+            throw FileIOException("Unable to open file for appending.");
+        }
 
-    CropRecord r = toRecord(c);
-    file.write(reinterpret_cast<const char*>(&r), sizeof(r));
-}
-
-// Rewrite the whole file from the array (used after delete)
-void rewriteFile(Crop* arr[], int n)
-{
-    ofstream file(FILE_NAME, ios::binary | ios::trunc);
-
-    for (int i = 0; i < n; i++)
-    {
-        CropRecord r = toRecord(*arr[i]);
+        CropRecord r = toRecord(c);
         file.write(reinterpret_cast<const char*>(&r), sizeof(r));
+
+        if (!file)
+        {
+            throw FileIOException("Failed while writing record to disk.");
+        }
+    }
+    catch (const exception &e)
+    {
+        cerr << "[Save Log] " << e.what() << "\n";
+        throw; // Re-throw to caller
     }
 }
 
-void freeAll(Crop* arr[], int &n)
+void rewriteFile(const vector<Crop*> &crops)
 {
-    for (int i = 0; i < n; i++)
+    try
     {
-        delete arr[i];          // virtual destructor -> derived part cleaned too
-        arr[i] = nullptr;
+        ofstream file(FILE_NAME, ios::binary | ios::trunc);
+        if (!file)
+        {
+            throw FileIOException("Unable to open file for rewriting.");
+        }
+
+        for (auto it = crops.begin(); it != crops.end(); ++it)
+        {
+            CropRecord r = toRecord(**it);
+            file.write(reinterpret_cast<const char*>(&r), sizeof(r));
+            if (!file)
+            {
+                throw FileIOException("Write failure while rewriting file.");
+            }
+        }
     }
-    n = 0;
+    catch (const exception &e)
+    {
+        cerr << "[Rewrite Log] " << e.what() << "\n";
+        throw; // Re-throw
+    }
 }
 
-void createCrop(Crop* arr[], int &n)
+void freeAll(vector<Crop*> &crops)
 {
-    if (n >= MAX_CROPS)
+    for (auto it = crops.begin(); it != crops.end(); ++it)
     {
-        cout << "Array is full.\n";
-        return;
+        delete *it;
     }
+    crops.clear();
+}
 
+void createCrop(vector<Crop*> &crops)
+{
     int t;
     cout << "Type (1 = Grain, 2 = Vegetable, 3 = Fruit): ";
     if (!(cin >> t) || t < 1 || t > 3)
     {
         clearInput();
-        cout << "Invalid type.\n";
-        return;
+        throw InvalidInputException("Crop type must be 1, 2, or 3.");
     }
     const char codes[] = {'G', 'V', 'F'};
 
@@ -158,165 +188,170 @@ void createCrop(Crop* arr[], int &n)
 
     cout << "Enter crop name: ";
     getline(cin, name);
+    if (name.empty())
+        throw InvalidInputException("Crop name cannot be empty.");
 
     cout << "Enter mandi: ";
     getline(cin, mandi);
+    if (mandi.empty())
+        throw InvalidInputException("Mandi name cannot be empty.");
 
     cout << "Enter price: ";
-    if (!(cin >> price))
+    if (!(cin >> price) || price < 0)
     {
         clearInput();
-        cout << "Invalid price.\n";
-        return;
+        throw InvalidInputException("Price must be a non-negative number.");
     }
 
     cout << "Enter date (dd/mm/yyyy): ";
     char s1, s2;
-    if (!(cin >> d >> s1 >> m >> s2 >> y) || s1 != '/' || s2 != '/')
+    if (!(cin >> d >> s1 >> m >> s2 >> y) || s1 != '/' || s2 != '/' ||
+        d < 1 || d > 31 || m < 1 || m > 12 || y < 1900)
     {
         clearInput();
-        cout << "Invalid date.\n";
-        return;
+        throw InvalidInputException("Date must follow valid dd/mm/yyyy format.");
     }
 
-    // Dynamic object, held through a base-class pointer
     Crop* c = makeCrop(codes[t - 1], name, mandi, price, Date(d, m, y), 0);
 
-    double extra;
-    cout << "Enter " << c->extraLabel() << ": ";   // virtual call
-    if (!(cin >> extra))
+    try
     {
-        clearInput();
-        cout << "Invalid value.\n";
-        delete c;
-        --Crop::nextID;         // give back the unused ID
-        return;
+        // Guard against duplicate IDs
+        int newID = c->getID();
+        auto dup = find_if(crops.begin(), crops.end(),
+                           [newID](const Crop* item) { return item->getID() == newID; });
+        if (dup != crops.end())
+        {
+            throw DuplicateIDException(newID);
+        }
+
+        double extra;
+        cout << "Enter " << c->extraLabel() << ": ";
+        if (!(cin >> extra) || extra < 0)
+        {
+            clearInput();
+            throw InvalidInputException("Invalid attribute value entered.");
+        }
+        c->setExtra(extra);
+
+        saveRecord(*c); // May throw and re-throw FileIOException
+        crops.push_back(c);
+
+        cout << "Crop created successfully. Assigned ID: " << c->getID() << endl;
     }
-    c->setExtra(extra);
-
-    arr[n] = c;
-    saveRecord(*arr[n]);
-
-    cout << "Crop created. ID: " << arr[n]->getID() << endl;
-    n++;
+    catch (...)
+    {
+        // Clean up allocated memory & roll back ID on any failure, then re-throw
+        delete c;
+        --Crop::nextID;
+        throw;
+    }
 }
 
-void searchCrop(Crop* arr[], int n)
+void searchCrop(const vector<Crop*> &crops)
 {
     int id;
-
     cout << "Enter Crop ID: ";
     if (!(cin >> id))
     {
         clearInput();
-        cout << "Invalid ID.\n";
-        return;
+        throw InvalidInputException("Crop ID must be an integer.");
     }
 
-    Crop* ptr = searchByID(arr, n, id);
-
-    if (ptr != nullptr)
-        ptr->display();
-    else
-        cout << "Crop not found.\n";
+    Crop* ptr = searchByID(crops, id); // Throws RecordNotFoundException if absent
+    ptr->display();
 }
 
 void readFromFile(int id)
 {
-    ifstream file(FILE_NAME, ios::binary);
-
-    if (!file)
+    try
     {
-        cout << "File not found.\n";
-        return;
-    }
-
-    CropRecord r;
-    bool found = false;
-
-    file.seekg(0, ios::end);
-    int total = static_cast<int>(file.tellg() / sizeof(CropRecord));
-
-    for (int i = 0; i < total; i++)
-    {
-        file.seekg(static_cast<streamoff>(i) * sizeof(CropRecord), ios::beg);
-
-        if (!file.read(reinterpret_cast<char*>(&r), sizeof(r)))
-            break;
-
-        if (r.id == id)
+        ifstream file(FILE_NAME, ios::binary);
+        if (!file)
         {
-            cout << "\nRecord found:\n";
+            throw FileIOException("Data file could not be opened.");
+        }
 
-            Crop* c = fromRecord(r);
-            if (c)
+        CropRecord r;
+        bool found = false;
+
+        while (file.read(reinterpret_cast<char*>(&r), sizeof(r)))
+        {
+            if (r.id == id)
             {
-                c->display();
-                delete c;
+                cout << "\nRecord found in file:\n";
+                Crop* c = fromRecord(r);
+                if (c)
+                {
+                    c->display();
+                    delete c;
+                }
+                found = true;
+                break;
             }
+        }
 
-            found = true;
-            break;
+        if (!found)
+        {
+            throw RecordNotFoundException(id);
         }
     }
-
-    if (!found)
-        cout << "Record not found.\n";
+    catch (const exception &)
+    {
+        throw; // Re-throw to main menu handler
+    }
 }
 
-// Write one updated record back to its position in the file
 void updateInFile(const Crop &c)
 {
-    fstream file(FILE_NAME, ios::in | ios::out | ios::binary);
-
-    if (!file)
+    try
     {
-        cout << "File opening failed.\n";
-        return;
-    }
-
-    CropRecord r;
-
-    while (true)
-    {
-        streampos position = file.tellg();
-
-        if (!file.read(reinterpret_cast<char*>(&r), sizeof(r)))
-            break;
-
-        if (r.id == c.getID())
+        fstream file(FILE_NAME, ios::in | ios::out | ios::binary);
+        if (!file)
         {
-            CropRecord updated = toRecord(c);
-
-            file.clear();
-            file.seekp(position);
-            file.write(reinterpret_cast<const char*>(&updated), sizeof(updated));
-            file.flush();
-            return;
+            throw FileIOException("Unable to open file for updating.");
         }
+
+        CropRecord r;
+        while (true)
+        {
+            streampos position = file.tellg();
+            if (!file.read(reinterpret_cast<char*>(&r), sizeof(r)))
+                break;
+
+            if (r.id == c.getID())
+            {
+                CropRecord updated = toRecord(c);
+                file.clear();
+                file.seekp(position);
+                file.write(reinterpret_cast<const char*>(&updated), sizeof(updated));
+                file.flush();
+                if (!file)
+                {
+                    throw FileIOException("Failed writing updated record to disk.");
+                }
+                return;
+            }
+        }
+        throw RecordNotFoundException(c.getID());
+    }
+    catch (const exception &)
+    {
+        throw; // Re-throw
     }
 }
 
-// Update through a base-class pointer
-void updateCrop(Crop* arr[], int n)
+void updateCrop(vector<Crop*> &crops)
 {
     int id;
-
     cout << "Enter Crop ID to update: ";
     if (!(cin >> id))
     {
         clearInput();
-        cout << "Invalid ID.\n";
-        return;
+        throw InvalidInputException("Crop ID must be an integer.");
     }
 
-    Crop* p = searchByID(arr, n, id);
-
-    if (p == nullptr)
-    {
-        cout << "Record not found.\n";
-        return;
-    }
+    Crop* p = searchByID(crops, id); // Throws RecordNotFoundException if absent
 
     cout << "\nExisting record:\n";
     p->display();
@@ -328,157 +363,185 @@ void updateCrop(Crop* arr[], int n)
 
     cout << "\nEnter new crop name: ";
     getline(cin, name);
+    if (name.empty())
+        throw InvalidInputException("Crop name cannot be empty.");
 
     cout << "Enter new mandi: ";
     getline(cin, mandi);
+    if (mandi.empty())
+        throw InvalidInputException("Mandi name cannot be empty.");
 
     cout << "Enter new price: ";
-    if (!(cin >> price))
+    if (!(cin >> price) || price < 0)
     {
         clearInput();
-        cout << "Invalid price. Update cancelled.\n";
-        return;
+        throw InvalidInputException("Price must be a non-negative number.");
     }
 
     cout << "Enter new " << p->extraLabel() << ": ";
-    if (!(cin >> extra))
+    if (!(cin >> extra) || extra < 0)
     {
         clearInput();
-        cout << "Invalid value. Update cancelled.\n";
-        return;
+        throw InvalidInputException("Attribute value must be non-negative.");
     }
 
-    // All input valid: apply through the base pointer
     p->setName(name);
     p->setMandi(mandi);
     p->setPrice(price);
-    p->setExtra(extra);         // virtual: dispatches to Grain/Vegetable/Fruit
+    p->setExtra(extra);
 
     updateInFile(*p);
-
     cout << "Record updated successfully.\n";
 }
 
-void deleteCrop(Crop* arr[], int &n)
+void deleteCrop(vector<Crop*> &crops)
 {
     int id;
-
     cout << "Enter Crop ID to delete: ";
     if (!(cin >> id))
     {
         clearInput();
-        cout << "Invalid ID.\n";
-        return;
+        throw InvalidInputException("Crop ID must be an integer.");
     }
 
-    for (int i = 0; i < n; i++)
+    // Locate element using std::find_if and iterator
+    auto it = find_if(crops.begin(), crops.end(),
+                      [id](const Crop* c) { return c->getID() == id; });
+
+    if (it == crops.end())
     {
-        if (arr[i]->getID() == id)
-        {
-            delete arr[i];                  // free the object
-
-            for (int j = i; j < n - 1; j++) // close the gap
-                arr[j] = arr[j + 1];
-
-            arr[--n] = nullptr;
-
-            rewriteFile(arr, n);
-            cout << "Record deleted.\n";
-            return;
-        }
+        throw RecordNotFoundException(id);
     }
 
-    cout << "Record not found.\n";
+    delete *it;          // Free dynamically allocated object
+    crops.erase(it);     // Erase iterator from vector
+    rewriteFile(crops);  // Sync binary file
+
+    cout << "Record deleted successfully.\n";
 }
 
-void compareCrops(Crop* arr[], int n)
+void compareCrops(const vector<Crop*> &crops)
 {
     int id1, id2;
-
     cout << "Enter first Crop ID: ";
-    if (!(cin >> id1)) { clearInput(); cout << "Invalid ID.\n"; return; }
-
-    cout << "Enter second Crop ID: ";
-    if (!(cin >> id2)) { clearInput(); cout << "Invalid ID.\n"; return; }
-
-    Crop* a = searchByID(arr, n, id1);
-    Crop* b = searchByID(arr, n, id2);
-
-    if (!a || !b)
+    if (!(cin >> id1))
     {
-        cout << "One or both crops not found.\n";
-        return;
+        clearInput();
+        throw InvalidInputException("First Crop ID must be an integer.");
     }
 
-    if (*a > *b)
-        cout << a->getName() << " (ID " << a->getID() << ") has the higher price.\n";
-    else if (*b > *a)
-        cout << b->getName() << " (ID " << b->getID() << ") has the higher price.\n";
+    cout << "Enter second Crop ID: ";
+    if (!(cin >> id2))
+    {
+        clearInput();
+        throw InvalidInputException("Second Crop ID must be an integer.");
+    }
+
+    Crop* a = searchByID(crops, id1);
+    Crop* b = searchByID(crops, id2);
+
+    if (a->getPrice() == b->getPrice())
+    {
+        cout << "Both crops have the same price (" << a->getPrice() << ").\n";
+    }
     else
-        cout << "Both crops have the same price.\n";
+    {
+        // Using function template bestPrice<T>()
+        Crop* higher = bestPrice(a, b);
+        double topPrice = bestPrice(a->getPrice(), b->getPrice());
+
+        cout << higher->getName() << " (ID " << higher->getID()
+             << ") has the higher price at " << topPrice << ".\n";
+    }
 }
 
 int main()
 {
-    Crop* arr[MAX_CROPS] = {nullptr};
-    int n = 0;
+    vector<Crop*> crops;
     int choice = -1;
 
-    loadRecords(arr, n);
+    try
+    {
+        loadRecords(crops);
+    }
+    catch (const exception &e)
+    {
+        cerr << "Startup warning: " << e.what() << "\n";
+    }
 
     do
     {
-        cout << "\n ------ CROP MANAGEMENT SYSTEM -----\n";
+        cout << "\n------ CROP MANAGEMENT SYSTEM (PHASE 3) ------\n";
         cout << "1. Create Crop\n";
         cout << "2. View All Crops\n";
         cout << "3. Search Crop by ID\n";
         cout << "4. Summary Report\n";
-        cout << "5. Search Crop from Record\n";
+        cout << "5. Search Crop from File Record\n";
         cout << "6. Update Crop\n";
         cout << "7. Delete Crop\n";
         cout << "8. Compare Prices of Two Crops\n";
+        cout << "9. Sort Crops\n";
         cout << "0. Exit\n";
         cout << "Enter choice: ";
 
-        if (!(cin >> choice))
+        try
         {
-            clearInput();
-            choice = -1;
-            cout << "Invalid choice.\n";
-            continue;
-        }
-
-        switch (choice)
-        {
-            case 1: createCrop(arr, n); break;
-            case 2: viewAll(arr, n); break;
-            case 3: searchCrop(arr, n); break;
-            case 4: summaryReport(arr, n); break;
-
-            case 5:
+            if (!(cin >> choice))
             {
-                int id;
-                cout << "Enter Crop ID: ";
-                if (!(cin >> id))
-                {
-                    clearInput();
-                    cout << "Invalid ID.\n";
-                    break;
-                }
-                readFromFile(id);
-                break;
+                clearInput();
+                choice = -1;
+                throw InvalidInputException("Menu choice must be a number.");
             }
 
-            case 6: updateCrop(arr, n); break;
-            case 7: deleteCrop(arr, n); break;
-            case 8: compareCrops(arr, n); break;
-            case 0: cout << "Exiting program.\n"; break;
-            default: cout << "Invalid choice.\n";
+            switch (choice)
+            {
+                case 1: createCrop(crops); break;
+                case 2: viewAll(crops); break;
+                case 3: searchCrop(crops); break;
+                case 4: summaryReport(crops); break;
+                case 5:
+                {
+                    int id;
+                    cout << "Enter Crop ID: ";
+                    if (!(cin >> id))
+                    {
+                        clearInput();
+                        throw InvalidInputException("Crop ID must be an integer.");
+                    }
+                    readFromFile(id);
+                    break;
+                }
+                case 6: updateCrop(crops); break;
+                case 7: deleteCrop(crops); break;
+                case 8: compareCrops(crops); break;
+                case 9:
+                {
+                    int sortOpt;
+                    cout << "Sort by (1 = Price Descending, 2 = ID Ascending): ";
+                    if (!(cin >> sortOpt) || (sortOpt != 1 && sortOpt != 2))
+                    {
+                        clearInput();
+                        throw InvalidInputException("Sort option must be 1 or 2.");
+                    }
+                    sortCrops(crops, sortOpt == 1);
+                    viewAll(crops);
+                    break;
+                }
+                case 0: cout << "Exiting program.\n"; break;
+                default: throw InvalidInputException("Menu option out of range.");
+            }
+        }
+        catch (const CropSystemException &e)
+        {
+            cerr << "[Error] " << e.what() << "\n";
+        }
+        catch (const exception &e)
+        {
+            cerr << "[System Error] " << e.what() << "\n";
         }
 
     } while (choice != 0);
 
-    freeAll(arr, n);    // no memory leaks calling destructors
-
+    freeAll(crops);
     return 0;
 }

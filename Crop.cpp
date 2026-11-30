@@ -1,11 +1,12 @@
 #include "Crop.h"
+#include "cropExceptions.h"
 #include <iostream>
+#include <algorithm>
+#include <numeric>
 
 using namespace std;
 
 int Crop::nextID = 1000;
-
-// consturctors 
 
 Crop::Crop() : CropID(0), name(""), mandi(""), price(0.0), date() {}
 
@@ -23,66 +24,94 @@ void Date::display() const
     cout << day << "/" << month << "/" << year;
 }
 
-// Base part only (no newline); derived classes append their own details
 void Crop::display() const
 {
-    cout << CropID << " " << name << " " << mandi << " " << price << " ";
+    cout << CropID << " | " << name << " | " << mandi << " | " << price << " | ";
     date.display();
 }
 
-// operator overloading  relational 
 bool Crop::operator>(const Crop &other) const
 {
     return price > other.price;
 }
 
-void viewAll(Crop* arr[], int n)
+bool Crop::operator<(const Crop &other) const
 {
-    if (n == 0)
+    return price < other.price;
+}
+
+void viewAll(const vector<Crop*> &crops)
+{
+    if (crops.empty())
     {
         cout << "No records found.\n";
         return;
     }
 
     cout << "\nID | Name | Mandi | Price | Date | Type | Extra\n";
+    cout << "-------------------------------------------------------------\n";
 
-    for (int i = 0; i < n; i++)
-        arr[i]->display();      // run-time polymorphism
+    // Iterate using STL const_iterator
+    for (vector<Crop*>::const_iterator it = crops.begin(); it != crops.end(); ++it)
+    {
+        (*it)->display(); // run-time polymorphism
+    }
 }
 
-// search by id 
-Crop* searchByID(Crop* arr[], int n, int id)
+// Search using std::find_if and throws RecordNotFoundException if missing
+Crop* searchByID(const vector<Crop*> &crops, int id)
 {
-    Crop** ptr = arr;
+    auto it = find_if(crops.begin(), crops.end(),
+                      [id](const Crop* c) { return c->getID() == id; });
 
-    for (int i = 0; i < n; i++, ptr++)
+    if (it == crops.end())
     {
-        if ((*ptr)->getID() == id)
-            return *ptr;
+        throw RecordNotFoundException(id);
     }
 
-    return nullptr;
+    return *it;
 }
 
-void summaryReport(Crop* arr[], int n)
+// Sort using std::sort with iterators
+void sortCrops(vector<Crop*> &crops, bool byPrice)
 {
-    cout << "Total records: " << n << endl;
+    if (crops.empty())
+    {
+        cout << "No records to sort.\n";
+        return;
+    }
 
-    if (n == 0)
+    if (byPrice)
+    {
+        sort(crops.begin(), crops.end(),
+             [](const Crop* a, const Crop* b) { return *a > *b; }); // Highest price first
+        cout << "Crops sorted by price (descending).\n";
+    }
+    else
+    {
+        sort(crops.begin(), crops.end(),
+             [](const Crop* a, const Crop* b) { return a->getID() < b->getID(); }); // ID ascending
+        cout << "Crops sorted by ID (ascending).\n";
+    }
+}
+
+void summaryReport(const vector<Crop*> &crops)
+{
+    cout << "Total records: " << crops.size() << endl;
+
+    if (crops.empty())
         return;
 
-    double total = 0;
-    Crop* top = arr[0];
+    double total = 0.0;
+    Crop* top = crops.front();
 
-    for (int i = 0; i < n; i++)
+    for (auto it = crops.begin(); it != crops.end(); ++it)
     {
-        total += arr[i]->price;
-
-        if (*arr[i] > *top)     // overloaded operator>
-            top = arr[i];
+        total += (*it)->price;
+        top = bestPrice(top, *it); // Using function template bestPrice<T>()
     }
 
-    cout << "Average price: " << total / n << endl;
-    cout << "Highest price: ";
+    cout << "Average price: " << total / crops.size() << endl;
+    cout << "Highest price crop: ";
     top->display();
 }

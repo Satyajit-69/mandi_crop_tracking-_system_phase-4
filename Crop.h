@@ -2,6 +2,9 @@
 #define CROP_H
 
 #include <string>
+#include <vector>
+#include <type_traits>
+
 using namespace std;
 
 class Date
@@ -49,29 +52,36 @@ public:
     inline double getPrice() const { return price; }
     inline Date getDate() const { return date; }
 
-    // Setters (used for updates through base-class pointers)
-    void setID(int id)
-    {
-        CropID = id;
-    }
-    void setName(const string &n) { 
-        name = n;
-    }
-    void setMandi(const string &m) {
-        mandi = m;
-    }
-    void setPrice(double p) { 
-        price = p;
-    }
+    // Setters
+    void setID(int id) { CropID = id; }
+    void setName(const string &n) { name = n; }
+    void setMandi(const string &m) { mandi = m; }
+    void setPrice(double p) { price = p; }
 
     // Compare crops by price
     bool operator>(const Crop &other) const;
+    bool operator<(const Crop &other) const;
 
-    friend void summaryReport(Crop *arr[], int n);
+    friend void summaryReport(const vector<Crop*> &crops);
 };
 
-void viewAll(Crop *arr[], int n);
-Crop *searchByID(Crop *arr[], int n, int id);
-void summaryReport(Crop *arr[], int n);
+// Function template bestPrice<T>(): works with values/objects and pointers
+template <typename T>
+T bestPrice(T a, T b)
+{
+    if constexpr (std::is_pointer<T>::value)
+    {
+        return (*a > *b) ? a : b;
+    }
+    else
+    {
+        return (a > b) ? a : b;
+    }
+}
+
+void viewAll(const vector<Crop*> &crops);
+Crop* searchByID(const vector<Crop*> &crops, int id);
+void summaryReport(const vector<Crop*> &crops);
+void sortCrops(vector<Crop*> &crops, bool byPrice);
 
 #endif
